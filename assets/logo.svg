@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="32" y1="32" x2="224" y2="224" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="flapGrad" x1="56" y1="84" x2="200" y2="176" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E0F2FE"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded square badge with ~10% safe outer margin -->
+  <rect x="26" y="26" width="204" height="204" rx="44" fill="url(#bgGrad)"/>
+  <rect x="28" y="28" width="200" height="200" rx="42" stroke="#FFFFFF" stroke-opacity="0.24" stroke-width="4"/>
+  <!-- Envelope body -->
+  <rect x="56" y="82" width="144" height="98" rx="16" fill="url(#flapGrad)"/>
+  <!-- Envelope flap fold -->
+  <path d="M62 90L128 138L194 90" stroke="#1D4ED8" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Multi-mailbox orbital dots representing universal providers -->
+  <circle cx="88" cy="60" r="8" fill="#BAE6FD"/>
+  <circle cx="128" cy="54" r="9.5" fill="#FFFFFF"/>
+  <circle cx="168" cy="60" r="8" fill="#BAE6FD"/>
+  <!-- Check / security shield accent -->
+  <circle cx="188" cy="176" r="24" fill="#10B981" stroke="#FFFFFF" stroke-width="5"/>
+  <path d="M178 176L185 183L199 169" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

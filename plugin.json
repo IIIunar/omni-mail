@@ -1,0 +1,18 @@
+{
+  "name": "omni-mail",
+  "displayName": "OmniMail",
+  "version": "1.0.0",
+  "description": "Universal multi-provider IMAP/SMTP email plugin & MCP server supporting 163, 126, QQ, Tencent/Aliyun/Feishu enterprise mail, Gmail, Outlook (XOAUTH2), iCloud, Yahoo, Fastmail, Zoho, Proton Bridge, and custom mailboxes.",
+  "author": {
+    "name": "LLLunar",
+    "url": "https://github.com/IIIunar"
+  },
+  "homepage": "https://github.com/IIIunar/omni-mail",
+  "repository": "https://github.com/IIIunar/omni-mail",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check unread emails across my configured mailboxes and highlight anything urgent",
+    "Add my 163 / QQ / iCloud email account and test IMAP/SMTP connectivity",
+    "Draft a reply to the latest email and show me a preview before sending"
+  ]
+}

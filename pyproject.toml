@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "omni-mail"
+version = "1.0.0"
+description = "Universal zero-dependency multi-provider IMAP/SMTP email plugin & MCP server for Antigravity, Claude Desktop, and Cursor."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "LLLunar" }]
+requires-python = ">=3.9"
+keywords = ["email", "imap", "smtp", "mcp", "antigravity", "plugin", "163", "qq", "gmail", "outlook", "icloud"]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "License :: OSI Approved :: MIT License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Communications :: Email",
+]
+
+[project.urls]
+Homepage = "https://github.com/IIIunar/omni-mail"
+Repository = "https://github.com/IIIunar/omni-mail"
+
+[project.scripts]
+omni-mail = "omni_mail.cli:main"
+omni-mail-mcp = "omni_mail.mcp_server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

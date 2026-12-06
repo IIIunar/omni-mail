@@ -1,0 +1,22 @@
+# Secrets & runtime state (NEVER commit!)
+.env
+.env.*
+accounts.json
+state.json
+confirm_tokens.json
+logs/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
