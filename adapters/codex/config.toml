@@ -1,0 +1,5 @@
+# OpenAI Codex CLI MCP configuration snippet (~/.codex/config.toml).
+# Replace /ABS/PATH/TO/omni-mail or run `omni-mail harness install codex`.
+[mcp_servers.omni-mail]
+command = "python3"
+args = ["/ABS/PATH/TO/omni-mail/src/omni_mail/mcp_server.py", "--data-dir=/ABS/PATH/TO/DATA"]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 stdio server for OmniMail."""
+"""Zero-dependency Model Context Protocol (MCP) JSON-RPC 2.0 server (stdio & Streamable HTTP) for OmniMail."""
 
 import argparse
 import json
@@ -14,7 +14,9 @@ if _SRC_ROOT not in sys.path:
     sys.path.insert(0, _SRC_ROOT)
 
 from omni_mail import __version__
+from omni_mail.apple_mail import AppleMailClient
 from omni_mail.client import OmniMailEngine
+from omni_mail.oauth2 import begin_device_login, finish_device_login
 from omni_mail.providers import list_all_providers
 from omni_mail.storage import DataStore
 
@@ -62,6 +64,7 @@ def _tool_definitions() -> List[Dict[str, Any]]:
                     "oauth2_refresh_token": {"type": "string"},
                     "oauth2_access_token": {"type": "string"},
                     "oauth2_token_url": {"type": "string"},
+                    "oauth2_scope": {"type": "string", "description": "Optional space-separated OAuth2 scopes preserved during token refresh."},
                     "allow_insecure_loopback": {"type": "boolean", "description": "Allow self-signed TLS on 127.0.0.1 (e.g. Proton Mail Bridge)."},
                 },
                 "required": ["alias", "email"],
@@ -250,6 +253,146 @@ def _tool_definitions() -> List[Dict[str, Any]]:
             },
             "annotations": {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True},
         },
+        {
+            "name": "oauth2_device_start",
+            "description": "Start a Microsoft 365 / Outlook OAuth2 Device Code login flow. Returns verification_uri, user_code, and flow_id so the user can sign in via browser (supports university SSO & 2FA).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "alias": {"type": "string", "description": "Short unique account nickname, e.g. 'cuhk', 'outlook'."},
+                    "email": {"type": "string", "description": "Full Outlook / Microsoft 365 email address."},
+                    "client_id": {"type": "string", "description": "Microsoft Entra ID / Azure App Registration client ID (public client flows enabled)."},
+                    "tenant": {"type": "string", "default": "common", "description": "Entra tenant: 'common', 'organizations', 'consumers', domain, or tenant GUID."},
+                    "preset": {"type": "string", "enum": ["imap", "imap_readonly", "graph", "graph_readonly"], "default": "imap"},
+                    "scope": {"type": "string", "default": "", "description": "Optional custom space-separated OAuth2 scopes."},
+                    "provider": {"type": "string", "default": "outlook"},
+                    "display_name": {"type": "string", "default": ""},
+                    "readonly": {"type": "boolean", "default": False},
+                    "set_default": {"type": "boolean", "default": False},
+                },
+                "required": ["alias", "email", "client_id"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+        },
+        {
+            "name": "oauth2_device_complete",
+            "description": "Complete a pending Microsoft 365 / Outlook OAuth2 Device Code login started by oauth2_device_start and save the XOAUTH2 account locally at mode 0600 (tokens are never returned in output).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "flow_id": {"type": "string", "description": "flow_id returned by oauth2_device_start."},
+                    "wait_seconds": {"type": "integer", "default": 5, "minimum": 0, "maximum": 60, "description": "Seconds to poll Microsoft token endpoint."},
+                },
+                "required": ["flow_id"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True},
+        },
+        {
+            "name": "apple_mail_status",
+            "description": "Check macOS Apple Mail (Mail.app) availability, running state, macOS Automation permission status, configured accounts, and total unread count.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_accounts",
+            "description": "List all email accounts configured in local macOS Apple Mail (Mail.app), including display names, email addresses, enabled status, and mailbox counts.",
+            "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_folders",
+            "description": "List mailboxes/folders in local macOS Apple Mail (Mail.app) with total and unread message counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "account": {"type": "string", "description": "Optional Apple Mail account name or email address to filter folders."},
+                },
+            },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_list",
+            "description": "List recent or unread emails from local macOS Apple Mail (Mail.app) newest-first without altering unread status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "account": {"type": "string", "description": "Optional Apple Mail account name or email address (defaults to all accounts)."},
+                    "mailbox": {"type": "string", "default": "INBOX", "description": "Mailbox/folder name (e.g. 'INBOX', 'Sent Messages', 'Drafts')."},
+                    "limit": {"type": "integer", "default": 15, "minimum": 1, "maximum": 100},
+                    "unread_only": {"type": "boolean", "default": False},
+                    "include_body": {"type": "boolean", "default": False, "description": "Include truncated plain-text body previews."},
+                    "max_body_chars": {"type": "integer", "default": 400, "minimum": 0, "maximum": 10000},
+                },
+            },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_search",
+            "description": "Search emails in local macOS Apple Mail (Mail.app) by keyword, sender, subject, or unread status (case-insensitive Unicode/CJK) without altering unread status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "default": "", "description": "Keyword matching subject, sender, or recent message bodies (supports Unicode/CJK)."},
+                    "sender": {"type": "string", "default": "", "description": "Filter by sender name or email substring."},
+                    "subject": {"type": "string", "default": "", "description": "Filter by subject substring."},
+                    "account": {"type": "string", "description": "Optional Apple Mail account name or email address."},
+                    "mailbox": {"type": "string", "description": "Optional mailbox/folder name to restrict search."},
+                    "unread_only": {"type": "boolean", "default": False},
+                    "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
+                    "max_body_chars": {"type": "integer", "default": 400, "minimum": 0, "maximum": 10000},
+                },
+            },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_read",
+            "description": "Read the full content, recipients, and attachment metadata of a specific macOS Apple Mail message by numeric id or RFC Message-ID without altering read status.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message_id": {"type": "string", "description": "Apple Mail numeric message id or RFC Message-ID header value."},
+                    "account": {"type": "string", "description": "Optional Apple Mail account name or email address to narrow lookup."},
+                    "mailbox": {"type": "string", "description": "Optional mailbox/folder name to narrow lookup."},
+                    "max_body_chars": {"type": "integer", "default": 8000, "minimum": 0, "maximum": 50000},
+                },
+                "required": ["message_id"],
+            },
+            "annotations": {"readOnlyHint": True, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_save_attachment",
+            "description": "Save an attachment from a macOS Apple Mail message to a local directory (rejects path traversal and symlinks).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "message_id": {"type": "string", "description": "Apple Mail numeric message id or RFC Message-ID."},
+                    "filename": {"type": "string", "description": "Exact attachment filename."},
+                    "output_dir": {"type": "string", "description": "Local destination directory path."},
+                    "account": {"type": "string", "description": "Optional Apple Mail account name or email address."},
+                    "mailbox": {"type": "string", "description": "Optional mailbox/folder name."},
+                },
+                "required": ["message_id", "filename", "output_dir"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        },
+        {
+            "name": "apple_mail_create_draft",
+            "description": "Create a draft compose message in local macOS Apple Mail (Mail.app) for user review. Never sends automatically.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "array", "items": {"type": "string"}, "minItems": 1, "description": "Primary recipient email address(es)."},
+                    "subject": {"type": "string", "description": "Email subject line."},
+                    "body": {"type": "string", "description": "Plain-text email body."},
+                    "cc": {"type": "array", "items": {"type": "string"}, "description": "Optional CC recipient(s)."},
+                    "bcc": {"type": "array", "items": {"type": "string"}, "description": "Optional BCC recipient(s)."},
+                    "sender": {"type": "string", "description": "Optional sender account email address."},
+                    "visible": {"type": "boolean", "default": True, "description": "Whether to open the draft compose window in Apple Mail for review."},
+                },
+                "required": ["to", "subject", "body"],
+            },
+            "annotations": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False},
+        },
     ]
 
 
@@ -257,6 +400,7 @@ class OmniMailMCPServer:
     def __init__(self, data_dir: Optional[Path] = None) -> None:
         self.store = DataStore(data_dir)
         self.engine = OmniMailEngine(self.store)
+        self.apple_mail = AppleMailClient()
         self._handlers: Dict[str, Callable[[Dict[str, Any]], Any]] = {
             "list_providers": self._h_list_providers,
             "list_accounts": self._h_list_accounts,
@@ -272,6 +416,16 @@ class OmniMailMCPServer:
             "create_draft": self._h_create_draft,
             "send_email": self._h_send_email,
             "manage_emails": self._h_manage_emails,
+            "oauth2_device_start": self._h_oauth2_device_start,
+            "oauth2_device_complete": self._h_oauth2_device_complete,
+            "apple_mail_status": self._h_apple_mail_status,
+            "apple_mail_accounts": self._h_apple_mail_accounts,
+            "apple_mail_folders": self._h_apple_mail_folders,
+            "apple_mail_list": self._h_apple_mail_list,
+            "apple_mail_search": self._h_apple_mail_search,
+            "apple_mail_read": self._h_apple_mail_read,
+            "apple_mail_save_attachment": self._h_apple_mail_save_attachment,
+            "apple_mail_create_draft": self._h_apple_mail_create_draft,
         }
 
     # ---- Tool Handlers ----
@@ -307,6 +461,7 @@ class OmniMailMCPServer:
             oauth2_refresh_token=args.get("oauth2_refresh_token", ""),
             oauth2_access_token=args.get("oauth2_access_token", ""),
             oauth2_token_url=args.get("oauth2_token_url", ""),
+            oauth2_scope=args.get("oauth2_scope", ""),
             allow_insecure_loopback=args.get("allow_insecure_loopback"),
         )
 
@@ -421,6 +576,87 @@ class OmniMailMCPServer:
             destination_folder=args.get("destination_folder"),
             confirm=bool(args.get("confirm", False)),
             confirm_token=args.get("confirm_token", ""),
+        )
+
+    def _h_oauth2_device_start(self, args: Dict[str, Any]) -> Any:
+        return begin_device_login(
+            store=self.store,
+            alias=args["alias"],
+            email=args["email"],
+            client_id=args["client_id"],
+            tenant=args.get("tenant", "common"),
+            preset=args.get("preset", "imap"),
+            custom_scope=args.get("scope", ""),
+            provider=args.get("provider", "outlook"),
+            display_name=args.get("display_name", ""),
+            readonly=bool(args.get("readonly", False)),
+            set_default=bool(args.get("set_default", False)),
+        )
+
+    def _h_oauth2_device_complete(self, args: Dict[str, Any]) -> Any:
+        return finish_device_login(
+            store=self.store,
+            flow_id=args["flow_id"],
+            wait_seconds=int(args.get("wait_seconds", 5)),
+        )
+
+    def _h_apple_mail_status(self, _args: Dict[str, Any]) -> Any:
+        return self.apple_mail.status()
+
+    def _h_apple_mail_accounts(self, _args: Dict[str, Any]) -> Any:
+        return self.apple_mail.list_accounts()
+
+    def _h_apple_mail_folders(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.list_folders(account=args.get("account"))
+
+    def _h_apple_mail_list(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.list_messages(
+            account=args.get("account"),
+            mailbox=args.get("mailbox", "INBOX"),
+            limit=int(args.get("limit", 15)),
+            unread_only=bool(args.get("unread_only", False)),
+            include_body=bool(args.get("include_body", False)),
+            max_body_chars=int(args.get("max_body_chars", 400)),
+        )
+
+    def _h_apple_mail_search(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.search_messages(
+            query=args.get("query", ""),
+            sender=args.get("sender", ""),
+            subject=args.get("subject", ""),
+            account=args.get("account"),
+            mailbox=args.get("mailbox"),
+            unread_only=bool(args.get("unread_only", False)),
+            limit=int(args.get("limit", 20)),
+            max_body_chars=int(args.get("max_body_chars", 400)),
+        )
+
+    def _h_apple_mail_read(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.read_message(
+            message_id=str(args["message_id"]),
+            account=args.get("account"),
+            mailbox=args.get("mailbox"),
+            max_body_chars=int(args.get("max_body_chars", 8000)),
+        )
+
+    def _h_apple_mail_save_attachment(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.save_attachment(
+            message_id=str(args["message_id"]),
+            filename=args["filename"],
+            output_dir=args["output_dir"],
+            account=args.get("account"),
+            mailbox=args.get("mailbox"),
+        )
+
+    def _h_apple_mail_create_draft(self, args: Dict[str, Any]) -> Any:
+        return self.apple_mail.create_draft(
+            to=list(args["to"]),
+            subject=args["subject"],
+            body=args["body"],
+            cc=args.get("cc"),
+            bcc=args.get("bcc"),
+            sender=args.get("sender"),
+            visible=bool(args.get("visible", True)),
         )
 
     # ---- JSON-RPC 2.0 Dispatch ----
@@ -546,8 +782,18 @@ class OmniMailMCPServer:
         return 0
 
 
+def _parse_allowed_origins(raw_values: Optional[List[str]]) -> List[str]:
+    origins: List[str] = []
+    for item in raw_values or []:
+        for part in item.split(","):
+            cleaned = part.strip()
+            if cleaned:
+                origins.append(cleaned)
+    return origins
+
+
 def main(argv: Optional[List[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="OmniMail MCP stdio server")
+    parser = argparse.ArgumentParser(description="OmniMail MCP server (stdio & Streamable HTTP)")
     parser.add_argument(
         "--data-dir",
         "--data_dir",
@@ -556,8 +802,63 @@ def main(argv: Optional[List[str]] = None) -> int:
         default=None,
         help="Directory for accounts.json, state.json, and logs (defaults to ~/.config/omni-mail).",
     )
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "http"),
+        default="stdio",
+        help="MCP transport mode: 'stdio' (default) or 'http' (Streamable HTTP + OpenAPI).",
+    )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="HTTP bind host when --transport=http (default 127.0.0.1; non-loopback requires --auth-token).",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8765,
+        help="HTTP TCP port when --transport=http (default 8765).",
+    )
+    parser.add_argument(
+        "--auth-token",
+        default=None,
+        help="Bearer token for --transport=http (falls back to $OMNI_MAIL_HTTP_TOKEN).",
+    )
+    parser.add_argument(
+        "--allowed-origins",
+        action="append",
+        default=[],
+        help="Additional allowed Origin header(s) for --transport=http (comma-separated or repeatable).",
+    )
+    parser.add_argument(
+        "--public-url",
+        default=None,
+        help="Public HTTPS base URL used in /openapi.json when --transport=http.",
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Suppress HTTP startup banner and access logs when --transport=http.",
+    )
     args = parser.parse_args(argv)
     server = OmniMailMCPServer(data_dir=args.data_dir)
+    if args.transport == "http":
+        from omni_mail.http_transport import serve_http
+
+        try:
+            return serve_http(
+                data_dir=args.data_dir,
+                host=args.host,
+                port=args.port,
+                auth_token=args.auth_token,
+                allowed_origins=_parse_allowed_origins(args.allowed_origins),
+                public_url=args.public_url,
+                quiet=args.quiet,
+                mcp_server=server,
+            )
+        except ValueError as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            return 2
     return server.serve_stdio()
 
 

@@ -26,6 +26,7 @@ from omni_mail.providers import (
     detect_provider,
     encode_imap_utf7,
 )
+from omni_mail import oauth2
 from omni_mail.storage import DataStore
 
 
@@ -236,9 +237,31 @@ class TestMCPStdioServer(unittest.TestCase):
             self.assertEqual(by_id[1]["result"]["serverInfo"]["name"], "omni-mail")
             # Verify ping
             self.assertEqual(by_id[2]["result"], {})
-            # Verify tools/list exposes all 14 tools
+            # Verify tools/list exposes all 24 tools (16 IMAP/SMTP/OAuth2 + 8 Apple Mail)
             tools = by_id[3]["result"]["tools"]
-            self.assertEqual(len(tools), 14)
+            self.assertEqual(len(tools), 24)
+            by_name = {t["name"]: t for t in tools}
+            tool_names = set(by_name.keys())
+            self.assertIn("oauth2_device_start", tool_names)
+            self.assertIn("oauth2_device_complete", tool_names)
+            expected_apple_ro = (
+                "apple_mail_status",
+                "apple_mail_accounts",
+                "apple_mail_folders",
+                "apple_mail_list",
+                "apple_mail_search",
+                "apple_mail_read",
+            )
+            expected_apple_rw = (
+                "apple_mail_save_attachment",
+                "apple_mail_create_draft",
+            )
+            for name in expected_apple_ro:
+                self.assertIn(name, tool_names)
+                self.assertTrue(by_name[name]["annotations"]["readOnlyHint"])
+            for name in expected_apple_rw:
+                self.assertIn(name, tool_names)
+                self.assertFalse(by_name[name]["annotations"]["destructiveHint"])
             # Verify list_providers
             prov_res = json.loads(by_id[4]["result"]["content"][0]["text"])
             self.assertGreaterEqual(prov_res["count"], 22)
@@ -257,6 +280,146 @@ class TestMCPStdioServer(unittest.TestCase):
             # Verify remove_account
             rm_res = json.loads(by_id[8]["result"]["content"][0]["text"])
             self.assertTrue(rm_res["removed"])
+
+    def test_apple_mail_tools_exposed_in_stdio_and_http_openapi(self) -> None:
+        import http.client
+        import threading
+        from omni_mail.http_transport import build_openapi_schema, create_http_server
+        from omni_mail.mcp_server import OmniMailMCPServer
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mcp_srv = OmniMailMCPServer(data_dir=Path(tmpdir))
+            list_resp = mcp_srv.handle_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            assert list_resp is not None
+            stdio_names = {t["name"] for t in list_resp["result"]["tools"]}
+            self.assertEqual(len(stdio_names), 24)
+            self.assertIn("apple_mail_status", stdio_names)
+            self.assertIn("apple_mail_list", stdio_names)
+
+            schema = build_openapi_schema(mcp_srv)
+            self.assertIn("/healthz", schema["paths"])
+            self.assertIn("/api/tools/apple_mail_status", schema["paths"])
+            self.assertIn("/api/tools/apple_mail_list", schema["paths"])
+            schema_tool_paths = [p for p in schema["paths"] if p.startswith("/api/tools/")]
+            self.assertEqual(len(schema_tool_paths), 24)
+
+            httpd = create_http_server(mcp_srv, host="127.0.0.1", port=0, auth_token="", quiet=True)
+            thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+            thread.start()
+            try:
+                conn = http.client.HTTPConnection("127.0.0.1", httpd.bound_port, timeout=5)
+                conn.request("GET", "/openapi.json")
+                resp = conn.getresponse()
+                body = json.loads(resp.read().decode("utf-8"))
+                conn.close()
+                self.assertEqual(resp.status, 200)
+                self.assertIn("/healthz", body["paths"])
+                self.assertIn("/api/tools/apple_mail_status", body["paths"])
+                self.assertIn("/api/tools/apple_mail_list", body["paths"])
+                live_tool_paths = [p for p in body["paths"] if p.startswith("/api/tools/")]
+                self.assertEqual(len(live_tool_paths), 24)
+            finally:
+                httpd.shutdown()
+                httpd.server_close()
+                thread.join(timeout=2)
+
+
+class TestMicrosoftOAuth2DeviceFlow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = DataStore(Path(self.tmp.name))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def test_endpoints_and_scope_presets(self) -> None:
+        ep = oauth2.microsoft_endpoints("link.cuhk.edu.cn")
+        self.assertEqual(
+            ep["device_code_url"],
+            "https://login.microsoftonline.com/link.cuhk.edu.cn/oauth2/v2.0/devicecode",
+        )
+        self.assertEqual(
+            ep["token_url"],
+            "https://login.microsoftonline.com/link.cuhk.edu.cn/oauth2/v2.0/token",
+        )
+        self.assertIn("IMAP.AccessAsUser.All", oauth2.resolve_microsoft_scope("imap"))
+        self.assertIn("SMTP.Send", oauth2.resolve_microsoft_scope("imap"))
+        self.assertNotIn("SMTP.Send", oauth2.resolve_microsoft_scope("imap_readonly"))
+        self.assertIn("Mail.Read", oauth2.resolve_microsoft_scope("graph"))
+
+    def test_begin_and_finish_device_login_mocked(self) -> None:
+        from unittest.mock import patch
+
+        fake_device_resp = {
+            "ok": True,
+            "status": 200,
+            "payload": {
+                "device_code": "SECRET_DEVICE_CODE_123",
+                "user_code": "ABCD-EFGH",
+                "verification_uri": "https://microsoft.com/devicelogin",
+                "expires_in": 900,
+                "interval": 5,
+                "message": "Go to https://microsoft.com/devicelogin and enter ABCD-EFGH",
+            },
+        }
+        fake_pending_resp = {
+            "ok": False,
+            "status": 400,
+            "payload": {"error": "authorization_pending", "error_description": "Still waiting"},
+        }
+        fake_token_resp = {
+            "ok": True,
+            "status": 200,
+            "payload": {
+                "access_token": "SECRET_ACCESS_TOKEN",
+                "refresh_token": "SECRET_REFRESH_TOKEN",
+                "expires_in": 3600,
+                "scope": "https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
+                "token_type": "Bearer",
+            },
+        }
+
+        with patch.object(oauth2, "_post_form", return_value=fake_device_resp):
+            started = oauth2.begin_device_login(
+                store=self.store,
+                alias="cuhk",
+                email="student@link.cuhk.edu.cn",
+                client_id="11111111-2222-3333-4444-555555555555",
+                tenant="common",
+                preset="imap",
+                set_default=True,
+            )
+
+        self.assertEqual(started["status"], "authorization_required")
+        self.assertEqual(started["user_code"], "ABCD-EFGH")
+        self.assertNotIn("device_code", started)
+        self.assertNotIn("SECRET_DEVICE_CODE_123", json.dumps(started))
+        mode = stat.S_IMODE(os.stat(self.store.pending_oauth_path).st_mode)
+        self.assertEqual(mode, 0o600)
+
+        # Pending poll should NOT delete pending flow
+        with patch.object(oauth2, "_post_form", return_value=fake_pending_resp):
+            mid = oauth2.finish_device_login(self.store, started["flow_id"], wait_seconds=0)
+        self.assertEqual(mid["status"], "pending")
+        self.assertIsNotNone(self.store.get_pending_oauth(started["flow_id"]))
+
+        # Authorized poll should save account at mode 0600, clear pending flow, and redact secrets
+        with patch.object(oauth2, "_post_form", return_value=fake_token_resp):
+            done = oauth2.finish_device_login(self.store, started["flow_id"], wait_seconds=0)
+        self.assertEqual(done["status"], "authorized")
+        self.assertTrue(done["has_refresh_token"])
+        self.assertNotIn("SECRET_ACCESS_TOKEN", json.dumps(done))
+        self.assertNotIn("SECRET_REFRESH_TOKEN", json.dumps(done))
+        self.assertIsNone(self.store.get_pending_oauth(started["flow_id"]))
+
+        alias, raw = self.store.get_account("cuhk")
+        self.assertEqual(alias, "cuhk")
+        self.assertEqual(raw["provider"], "outlook")
+        self.assertEqual(raw["auth_type"], "xoauth2")
+        self.assertEqual(raw["imap_host"], "outlook.office365.com")
+        self.assertEqual(raw["smtp_host"], "smtp.office365.com")
+        self.assertEqual(raw["oauth2_refresh_token"], "SECRET_REFRESH_TOKEN")
+        self.assertIn("offline_access", raw["oauth2_scope"])
 
 
 if __name__ == "__main__":

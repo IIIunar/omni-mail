@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "omni-mail": {
+      "command": "python3",
+      "args": [
+        "/ABS/PATH/TO/omni-mail/src/omni_mail/mcp_server.py",
+        "--data-dir=/ABS/PATH/TO/DATA"
+      ]
+    }
+  }
+}

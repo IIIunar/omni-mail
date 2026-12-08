@@ -1,0 +1,13 @@
+# DeepSeek Harness (dsh) Cordis overlay template for OmniMail.
+# Replace /ABS/PATH/TO/omni-mail (or run `omni-mail harness install deepseek-harness`
+# to auto-generate with your exact resolved paths into ~/.dsh/cordis.patch.yml).
+- insert:
+    - id: mcp-omni-mail
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: omni-mail
+        transport: stdio
+        command: python3
+        args:
+          - '/ABS/PATH/TO/omni-mail/src/omni_mail/mcp_server.py'
+          - '--data-dir=/ABS/PATH/TO/DATA'

@@ -1,0 +1,13 @@
+{
+  "name": "omni-mail",
+  "version": "1.1.0",
+  "description": "Universal zero-dependency multi-provider IMAP/SMTP + macOS Apple Mail MCP server.",
+  "mcpServers": {
+    "omni-mail": {
+      "command": "python3",
+      "args": [
+        "${extensionPath}/../../src/omni_mail/mcp_server.py"
+      ]
+    }
+  }
+}

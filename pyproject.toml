@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "omni-mail"
-version = "1.0.0"
-description = "Universal zero-dependency multi-provider IMAP/SMTP email plugin & MCP server for Antigravity, Claude Desktop, and Cursor."
+version = "1.1.0"
+description = "Universal zero-dependency multi-provider IMAP/SMTP + macOS Apple Mail plugin & multi-harness MCP server (stdio & Streamable HTTP) for Antigravity, Claude Code, Codex, Gemini CLI, DeepSeek Harness, Trae, ChatGPT, Doubao, Cursor, Claude Desktop, and Windsurf."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "LLLunar" }]
 requires-python = ">=3.9"
-keywords = ["email", "imap", "smtp", "mcp", "antigravity", "plugin", "163", "qq", "gmail", "outlook", "icloud"]
+keywords = ["email", "imap", "smtp", "apple-mail", "oauth2", "mcp", "streamable-http", "antigravity", "claude-code", "codex", "gemini-cli", "trae", "dsh", "plugin", "163", "qq", "gmail", "outlook", "icloud"]
 classifiers = [
   "Development Status :: 5 - Production/Stable",
   "License :: OSI Approved :: MIT License",
@@ -29,6 +29,7 @@ Repository = "https://github.com/IIIunar/omni-mail"
 [project.scripts]
 omni-mail = "omni_mail.cli:main"
 omni-mail-mcp = "omni_mail.mcp_server:main"
+omni-mail-http = "omni_mail.http_transport:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

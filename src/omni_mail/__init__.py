@@ -1,3 +1,3 @@
-"""OmniMail: Universal multi-provider IMAP/SMTP email engine and MCP server."""
+"""OmniMail: Universal multi-provider IMAP/SMTP + macOS Apple Mail engine and multi-harness MCP server."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

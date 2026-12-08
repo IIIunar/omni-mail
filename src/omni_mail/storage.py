@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -23,6 +24,7 @@ class DataStore:
         self.accounts_path = self.data_dir / "accounts.json"
         self.state_path = self.data_dir / "state.json"
         self.tokens_path = self.data_dir / "confirm_tokens.json"
+        self.pending_oauth_path = self.data_dir / "oauth_pending.json"
         self.logs_dir = self.data_dir / "logs"
 
     def ensure_dir(self) -> None:
@@ -98,7 +100,9 @@ class DataStore:
             "smtp_port": cfg.get("smtp_port", 465),
             "smtp_security": cfg.get("smtp_security", "ssl"),
             "auth_type": cfg.get("auth_type", "password"),
-            "has_secret": bool(cfg.get("password") or cfg.get("access_token") or cfg.get("refresh_token")),
+            "oauth2_scope": cfg.get("oauth2_scope", ""),
+            "has_secret": bool(cfg.get("password") or cfg.get("access_token") or cfg.get("oauth2_refresh_token") or cfg.get("refresh_token")),
+            "has_refresh_token": bool(cfg.get("oauth2_refresh_token") or cfg.get("refresh_token")),
             "send_imap_id": bool(cfg.get("send_imap_id", False)),
             "readonly": bool(cfg.get("readonly", False)),
             "allow_insecure_loopback": bool(cfg.get("allow_insecure_loopback", False)),
@@ -126,7 +130,9 @@ class DataStore:
         oauth2_client_secret: str = "",
         oauth2_refresh_token: str = "",
         oauth2_access_token: str = "",
+        oauth2_access_token_expires_at: int = 0,
         oauth2_token_url: str = "",
+        oauth2_scope: str = "",
         allow_insecure_loopback: Optional[bool] = None,
     ) -> Dict[str, Any]:
         clean_alias = alias.strip()
@@ -175,8 +181,9 @@ class DataStore:
             "oauth2_client_secret": oauth2_client_secret,
             "oauth2_refresh_token": oauth2_refresh_token,
             "access_token": oauth2_access_token,
-            "access_token_expires_at": 0,
+            "access_token_expires_at": int(oauth2_access_token_expires_at or 0),
             "oauth2_token_url": oauth2_token_url or preset.oauth2_token_url,
+            "oauth2_scope": oauth2_scope.strip(),
             "send_imap_id": preset.send_imap_id if send_imap_id is None else bool(send_imap_id),
             "allow_insecure_loopback": (
                 preset.allow_insecure_loopback
@@ -253,6 +260,8 @@ class DataStore:
         }
         if account.get("oauth2_client_secret"):
             form["client_secret"] = account["oauth2_client_secret"]
+        if account.get("oauth2_scope"):
+            form["scope"] = account["oauth2_scope"]
 
         body = urllib.parse.urlencode(form).encode("utf-8")
         req = urllib.request.Request(
@@ -261,8 +270,19 @@ class DataStore:
             headers={"Content-Type": "application/x-www-form-urlencoded"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            err_detail = str(exc)
+            try:
+                err_payload = json.loads(exc.read().decode("utf-8", errors="replace"))
+                err_code = err_payload.get("error", f"http_{exc.code}")
+                err_desc = err_payload.get("error_description", err_detail)
+                err_detail = f"{err_code}: {err_desc}"
+            except Exception:
+                pass
+            raise RuntimeError(f"OAuth2 token refresh failed for '{alias}': {err_detail}") from exc
 
         new_token = payload.get("access_token")
         if not new_token:
@@ -341,3 +361,34 @@ class DataStore:
         tokens.pop(token, None)
         self._write_json_secure(self.tokens_path, tokens, mode=0o600)
         return True
+
+    # ------------------------------------------------------------------
+    # Pending OAuth2 Device Code flows (mode 0600, never exposed in logs)
+    # ------------------------------------------------------------------
+
+    def save_pending_oauth(self, data: Dict[str, Any]) -> str:
+        now = time.time()
+        flows = self._read_json(self.pending_oauth_path, {})
+        flows = {k: v for k, v in flows.items() if float(v.get("expires_at", 0)) > now}
+        flow_id = secrets.token_urlsafe(12)
+        flows[flow_id] = data
+        self._write_json_secure(self.pending_oauth_path, flows, mode=0o600)
+        return flow_id
+
+    def get_pending_oauth(self, flow_id: str) -> Optional[Dict[str, Any]]:
+        now = time.time()
+        flows = self._read_json(self.pending_oauth_path, {})
+        entry = flows.get(flow_id)
+        if not entry:
+            return None
+        if float(entry.get("expires_at", 0)) <= now:
+            flows.pop(flow_id, None)
+            self._write_json_secure(self.pending_oauth_path, flows, mode=0o600)
+            return None
+        return entry
+
+    def pop_pending_oauth(self, flow_id: str) -> Optional[Dict[str, Any]]:
+        flows = self._read_json(self.pending_oauth_path, {})
+        entry = flows.pop(flow_id, None)
+        self._write_json_secure(self.pending_oauth_path, flows, mode=0o600)
+        return entry

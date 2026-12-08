@@ -1,0 +1,12 @@
+{
+  "name": "omni-mail",
+  "version": "1.1.0",
+  "description": "Universal zero-dependency multi-provider IMAP/SMTP + macOS Apple Mail MCP server and email assistant.",
+  "author": {
+    "name": "LLLunar",
+    "url": "https://github.com/IIIunar"
+  },
+  "homepage": "https://github.com/IIIunar/omni-mail",
+  "repository": "https://github.com/IIIunar/omni-mail",
+  "license": "MIT"
+}
